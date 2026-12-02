@@ -30,30 +30,46 @@ public class ReportService {
     public Map<String, Object> summary() {
         Map<String, Object> result = new LinkedHashMap<>();
 
-        List<Order> allOrders = orderRepository.findAll();
+        // Only paid orders are sales; PENDING and CANCELLED orders are not.
+        List<Order> sales = orderRepository.findAll().stream()
+                .filter(o -> "COMPLETED".equals(o.getStatus()) && o.getDate() != null && o.getTotal() != null)
+                .toList();
         List<Product> allProducts = productRepository.findAll();
 
         LocalDate today = LocalDate.now();
-
-        // Today's orders (if date exists)
         double todaySales = 0;
         int todayOrders = 0;
-        for (Order o : allOrders) {
-            if (o.getDate() != null && o.getDate().toLocalDate().isEqual(today)) {
+        for (Order o : sales) {
+            if (o.getDate().toLocalDate().isEqual(today)) {
                 todaySales += o.getTotal();
                 todayOrders++;
             }
         }
 
-        double avgOrderValue = allOrders.isEmpty() ? 0 :
-                allOrders.stream().mapToDouble(Order::getTotal).average().orElse(0);
+        double avgOrderValue = sales.stream().mapToDouble(Order::getTotal).average().orElse(0);
 
-        String bestSeller = allProducts.isEmpty() ? "–" : allProducts.get(0).getName();
+        // Best seller by units sold (previously this was simply the first product in the table).
+        Map<Integer, Integer> unitsByProduct = new HashMap<>();
+        for (Order o : sales) {
+            unitsByProduct.merge(o.getProductId(), o.getQuantity() == null ? 0 : o.getQuantity(), Integer::sum);
+        }
+        String bestSeller = unitsByProduct.entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .flatMap(e -> allProducts.stream().filter(p -> p.getId() != null && p.getId().intValue() == e.getKey()).findFirst())
+                .map(Product::getName)
+                .orElse("–");
 
-        long lowStock = allProducts.stream().filter(p -> p.getStock() <= 5).count();
+        long lowStock = allProducts.stream().filter(p -> p.getStock() != null && p.getStock() <= 5).count();
 
-        List<String> salesLabels = List.of("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun");
-        List<Double> salesValues = List.of(20000.0, 18000.0, 25000.0, 30000.0, 22000.0, 27000.0, 31000.0);
+        // Sales for each of the last 7 days, oldest first (previously hardcoded sample values).
+        List<String> salesLabels = new ArrayList<>();
+        List<Double> salesValues = new ArrayList<>();
+        for (int daysAgo = 6; daysAgo >= 0; daysAgo--) {
+            LocalDate day = today.minusDays(daysAgo);
+            salesLabels.add(day.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH));
+            salesValues.add(sales.stream().filter(o -> o.getDate().toLocalDate().isEqual(day))
+                    .mapToDouble(Order::getTotal).sum());
+        }
 
         double turnoverValue = productDAO.getTurnoverValue();
         int criticalAlerts = alertDAO.countUnresolved();
@@ -61,7 +77,7 @@ public class ReportService {
         List<Map<String, Object>> yesterdayVsToday = productDAO.getYesterdayVsTodaySales();
 
         result.put("todaySales", todaySales);
-        result.put("totalOrders", allOrders.size());
+        result.put("totalOrders", sales.size());
         result.put("todayOrders", todayOrders);
         result.put("bestSeller", bestSeller);
         result.put("avgOrderValue", avgOrderValue);

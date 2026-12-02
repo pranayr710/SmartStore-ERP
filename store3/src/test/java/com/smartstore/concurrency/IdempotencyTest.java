@@ -27,6 +27,7 @@ import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -106,13 +107,24 @@ class IdempotencyTest {
             }));
         }
         start.countDown();
-        var distinct = new HashSet<Map<String, Object>>();
-        for (Future<Map<String, Object>> f : results) distinct.add(f.get());
+        int ok = 0;
+        var okResponses = new HashSet<Map<String, Object>>();
+        for (Future<Map<String, Object>> f : results) {
+            Map<String, Object> r = f.get();
+            // A duplicate either replays the finished order or is told the first is still being paid.
+            assertTrue(java.util.Set.of("OK", "IN_PROGRESS").contains(r.get("status")), r.toString());
+            if ("OK".equals(r.get("status"))) {
+                ok++;
+                okResponses.add(r);
+            }
+        }
         pool.shutdown();
 
-        assertEquals(java.util.Set.of(Map.of("status", "OK")), distinct);
+        assertTrue(ok >= 1);
+        assertEquals(1, okResponses.size(), "every OK is the same order");
         assertEquals(1, orderRows());
         assertEquals(9, stock());
+        assertEquals("OK", orders.placeOrderIdempotent(key, 1, productId, 1).get("status"), "replay after completion");
     }
 
     @Test

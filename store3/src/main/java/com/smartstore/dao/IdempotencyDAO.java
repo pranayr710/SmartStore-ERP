@@ -46,6 +46,15 @@ public class IdempotencyDAO {
                 response == null ? null : response.toString()));
     }
 
+    public void attachOrder(String key, int orderId) {
+        jdbc.update("UPDATE idempotency_keys SET order_id = ? WHERE idem_key = ?", orderId, key);
+    }
+
+    /** Final response for whichever key placed this order, if any (used when an order times out). */
+    public void saveResponseForOrder(int orderId, String responseJson) {
+        jdbc.update("UPDATE idempotency_keys SET response = ? WHERE order_id = ? AND response IS NULL", responseJson, orderId);
+    }
+
     public void saveResponse(String key, String responseJson) {
         jdbc.update("UPDATE idempotency_keys SET response = ? WHERE idem_key = ?", responseJson, key);
     }

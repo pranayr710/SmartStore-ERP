@@ -103,7 +103,17 @@
         <!-- keep all your existing sections (browse, compare, recommend, orders, etc.) exactly as they are below this -->
 
       <section id="section-browse">
-        <h2 class="text-xl font-semibold mb-4">Available Smartphones</h2>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h2 class="text-xl font-semibold">Available Smartphones</h2>
+          <label class="text-sm flex items-center gap-2">Pay with
+            <select id="paymentMethod" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm">
+              <option value="CREDIT_CARD">Card</option>
+              <option value="PAYPAL">PayPal</option>
+              <option value="BANK_TRANSFER">Bank transfer</option>
+            </select>
+            <span class="text-xs text-slate-400">(simulated)</span>
+          </label>
+        </div>
         <div id="products-grid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
       </section>
 
@@ -149,6 +159,7 @@
             <th class="px-3 py-2">Qty</th>
             <th class="px-3 py-2">Total</th>
             <th class="px-3 py-2">Date</th>
+            <th class="px-3 py-2">Status</th>
           </tr>
           </thead>
           <tbody id="orders-body"></tbody>
@@ -282,20 +293,26 @@
       }
     }
 
+    // crypto.randomUUID needs HTTPS or localhost; fall back to 128 random bits elsewhere.
+    function newKey() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    }
+
     async function buy(productId, price) {
       const qtyStr = prompt('Enter quantity:');
       if (!qtyStr) return;
       const qty = parseInt(qtyStr);
       if (!qty || qty <= 0) return;
-      const total = qty * price;
       const res = await fetch('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerId: userId, productId, quantity: qty, total })
+        // One key per purchase attempt, so a double-click or a network retry cannot buy twice.
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newKey() },
+        body: JSON.stringify({ productId, quantity: qty, paymentMethod: document.getElementById('paymentMethod').value })
       });
       const data = await res.json();
       if (data.status === 'OK') {
-        alert('Order placed!');
+        alert('Order placed! Payment reference: ' + data.paymentReference);
         loadOrders();
       } else {
         alert('Failed: ' + (data.message || 'Error placing order'));
@@ -315,7 +332,8 @@
           <td class="px-3 py-2">${o.productId}</td>
           <td class="px-3 py-2">${o.quantity}</td>
           <td class="px-3 py-2">₹${o.total}</td>
-          <td class="px-3 py-2">${o.date}</td>`;
+          <td class="px-3 py-2">${o.date}</td>
+          <td class="px-3 py-2">${o.status || ''}</td>`;
         tbody.appendChild(tr);
       });
     }

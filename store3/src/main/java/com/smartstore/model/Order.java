@@ -16,6 +16,9 @@ public class Order {
     private Integer quantity;
     private Double total;
     private LocalDateTime date;
+    private String status;
+    private String paymentMethod;
+    private String paymentReference;
 
     // Getters & Setters
     public Integer getId() { return id; }
@@ -35,4 +38,13 @@ public class Order {
 
     public LocalDateTime getDate() { return date; }
     public void setDate(LocalDateTime date) { this.date = date; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+
+    public String getPaymentMethod() { return paymentMethod; }
+    public void setPaymentMethod(String paymentMethod) { this.paymentMethod = paymentMethod; }
+
+    public String getPaymentReference() { return paymentReference; }
+    public void setPaymentReference(String paymentReference) { this.paymentReference = paymentReference; }
 }

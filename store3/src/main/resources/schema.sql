@@ -36,7 +36,15 @@ CREATE TABLE IF NOT EXISTS orders (
   quantity INT,
   total DOUBLE,
   date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  status ENUM('PENDING','COMPLETED','CANCELLED') DEFAULT 'COMPLETED'
+  -- PENDING: stock reserved, payment not settled. COMPLETED: paid. CANCELLED: payment
+  -- declined, failed or timed out; its stock has been returned. Only COMPLETED counts as a sale.
+  status ENUM('PENDING','COMPLETED','CANCELLED') DEFAULT 'COMPLETED',
+  -- Existing databases:
+  -- ALTER TABLE orders ADD COLUMN payment_method VARCHAR(20), ADD COLUMN payment_reference VARCHAR(64),
+  --   ADD INDEX idx_orders_status_date (status, date);
+  payment_method VARCHAR(20),
+  payment_reference VARCHAR(64),
+  INDEX idx_orders_status_date (status, date)
 );
 
 -- New tables for advanced features
@@ -106,5 +114,6 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
   idem_key VARCHAR(100) PRIMARY KEY,
   request_hash CHAR(64) NOT NULL,
   response JSON,
+  order_id INT,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
-/** If the order row cannot be written, the stock reservation must not survive. */
+/** If the order row cannot be written, the stock reservation must not survive (phase 1 rolls back). */
 @SpringBootTest
 @ActiveProfiles("it")
 class OrderRollbackTest {
@@ -30,7 +30,7 @@ class OrderRollbackTest {
                 "rollback-" + System.nanoTime());
         int productId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Integer.class);
 
-        doThrow(new DataIntegrityViolationException("simulated failure")).when(orderDAO).insert(any());
+        doThrow(new DataIntegrityViolationException("simulated failure")).when(orderDAO).insertPending(any());
 
         assertThrows(DataIntegrityViolationException.class, () -> orders.placeOrder(1, productId, 2));
         assertEquals(5, jdbc.queryForObject("SELECT stock FROM products WHERE id = ?", Integer.class, productId));

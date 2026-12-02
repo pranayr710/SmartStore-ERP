@@ -76,6 +76,14 @@ public class ProductDAO {
         jdbcTemplate.update(sql, stock, id);
     }
 
+    /**
+     * Returns units of a cancelled order to stock. Bumps the version so an optimistic
+     * reader that saw the old value retries instead of overwriting this change.
+     */
+    public void releaseStock(int productId, int quantity) {
+        jdbcTemplate.update("UPDATE products SET stock = stock + ?, version = version + 1 WHERE id = ?", quantity, productId);
+    }
+
     public int currentStock(int productId) {
         Integer stock = jdbcTemplate.queryForObject("SELECT stock FROM products WHERE id=?", Integer.class, productId);
         return stock == null ? 0 : stock;
@@ -100,7 +108,7 @@ public class ProductDAO {
     public List<Map<String, Object>> getProductWiseSalesComparison(String startDate, String endDate) {
         String sql = "SELECT p.id, p.name, p.category, SUM(o.quantity) as total_quantity, SUM(o.total) as total_revenue, COUNT(o.id) as order_count " +
                      "FROM orders o JOIN products p ON o.product_id = p.id " +
-                     "WHERE o.date BETWEEN ? AND ? " +
+                     "WHERE o.status = 'COMPLETED' AND o.date BETWEEN ? AND ? " +
                      "GROUP BY p.id, p.name, p.category " +
                      "ORDER BY total_revenue DESC";
         return jdbcTemplate.queryForList(sql, startDate + " 00:00:00", endDate + " 23:59:59");
@@ -109,6 +117,7 @@ public class ProductDAO {
     public List<Map<String, Object>> getCategoryWiseSalesHeatmap(String period) {
         String sql = "SELECT p.category, DATE_FORMAT(o.date, ?) as time_period, SUM(o.total) as revenue, SUM(o.quantity) as quantity " +
                      "FROM orders o JOIN products p ON o.product_id = p.id " +
+                     "WHERE o.status = 'COMPLETED' " +
                      "GROUP BY p.category, time_period " +
                      "ORDER BY time_period DESC, revenue DESC";
         return jdbcTemplate.queryForList(sql, period);
@@ -130,7 +139,7 @@ public class ProductDAO {
                      "SUM(o.quantity) as units_sold, " +
                      "SUM(o.total) as total_revenue, " +
                      "SUM(o.quantity) * (p.price - p.cost_price) as total_profit " +
-                     "FROM products p LEFT JOIN orders o ON p.id = o.product_id " +
+                     "FROM products p LEFT JOIN orders o ON p.id = o.product_id AND o.status = 'COMPLETED' " +
                      "GROUP BY p.id, p.name, p.price, p.cost_price " +
                      "ORDER BY total_profit DESC";
         return jdbcTemplate.queryForList(sql);
@@ -148,13 +157,13 @@ public class ProductDAO {
     public List<Map<String, Object>> getYesterdayVsTodaySales() {
         String sql = "SELECT DATE(date) as sale_date, SUM(total) as daily_revenue, COUNT(id) as order_count, " +
                      "SUM(quantity) as total_quantity " +
-                     "FROM orders WHERE DATE(date) IN (CURDATE(), DATE_SUB(CURDATE(), INTERVAL 1 DAY)) " +
+                     "FROM orders WHERE status = 'COMPLETED' AND DATE(date) IN (CURDATE(), DATE_SUB(CURDATE(), INTERVAL 1 DAY)) " +
                      "GROUP BY DATE(date) ORDER BY sale_date DESC";
         return jdbcTemplate.queryForList(sql);
     }
 
     public Double getTurnoverValue() {
-        String sql = "SELECT SUM(total) FROM orders WHERE date >= DATE_SUB(NOW(), INTERVAL 30 DAY)";
+        String sql = "SELECT SUM(total) FROM orders WHERE status = 'COMPLETED' AND date >= DATE_SUB(NOW(), INTERVAL 30 DAY)";
         Double result = jdbcTemplate.queryForObject(sql, Double.class);
         return result != null ? result : 0.0;
     }
@@ -165,7 +174,7 @@ public class ProductDAO {
                      "WHEN quantity BETWEEN 51 AND 100 THEN '51-100 units' " +
                      "ELSE '100+ units' END as volume_category, " +
                      "COUNT(id) as order_count, SUM(quantity) as total_quantity, SUM(total) as revenue " +
-                     "FROM orders GROUP BY volume_category ORDER BY volume_category";
+                     "FROM orders WHERE status = 'COMPLETED' GROUP BY volume_category ORDER BY volume_category";
         return jdbcTemplate.queryForList(sql);
     }
 
@@ -176,7 +185,7 @@ public class ProductDAO {
 
     public Double averageMovingForecast(Integer productId, Integer days) {
         String sql = "SELECT AVG(daily_sales) FROM ( " +
-                     "SELECT SUM(quantity) as daily_sales FROM orders WHERE product_id = ? AND date >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
+                     "SELECT SUM(quantity) as daily_sales FROM orders WHERE status = 'COMPLETED' AND product_id = ? AND date >= DATE_SUB(NOW(), INTERVAL ? DAY) " +
                      "GROUP BY DATE(date) " +
                      ") as daily_avg";
         Double result = jdbcTemplate.queryForObject(sql, Double.class, productId, days);
