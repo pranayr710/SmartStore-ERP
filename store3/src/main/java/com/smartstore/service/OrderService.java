@@ -6,6 +6,7 @@ import com.smartstore.model.Order;
 import com.smartstore.model.Product;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -21,6 +22,11 @@ public class OrderService {
     @Autowired
     private ProductDAO productDAO;
 
+    /**
+     * Places an order. Stock is reserved with a single conditional UPDATE, and the
+     * reservation and the order row commit or roll back together.
+     */
+    @Transactional
     public Map<String, Object> placeOrder(Integer customerId, Integer productId, Integer quantity) {
         Map<String, Object> res = new HashMap<>();
 
@@ -37,10 +43,9 @@ public class OrderService {
             return res;
         }
 
-        Integer stock = p.getStock() != null ? p.getStock() : 0;
-        if (quantity > stock) {
+        if (!productDAO.reserve(productId, quantity)) {
             res.put("status", "ERROR");
-            res.put("message", "Only " + stock + " items available in stock");
+            res.put("message", "Only " + productDAO.currentStock(productId) + " items available in stock");
             return res;
         }
 
@@ -55,7 +60,6 @@ public class OrderService {
         order.setDate(LocalDateTime.now());
 
         orderDAO.insert(order);
-        productDAO.updateStock(productId, stock - quantity);
 
         res.put("status", "OK");
         return res;

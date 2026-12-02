@@ -66,9 +66,30 @@ public class ProductDAO {
         jdbcTemplate.update(sql, id);
     }
 
+    /**
+     * Restock: sets an absolute stock level and records when stock last came in.
+     * Not for sales; use {@link #reserve(int, int)}, which does not touch last_stock_in.
+     */
     public void updateStock(Integer id, Integer stock) {
         String sql = "UPDATE products SET stock=?, last_stock_in=NOW() WHERE id=?";
         jdbcTemplate.update(sql, stock, id);
+    }
+
+    /**
+     * Atomically takes {@code quantity} units out of stock if, and only if, that many
+     * are available. The check and the decrement are one statement, so two concurrent
+     * buyers can never both see the same last unit.
+     *
+     * @return true if the units were reserved, false if stock was insufficient
+     */
+    public boolean reserve(int productId, int quantity) {
+        String sql = "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?";
+        return jdbcTemplate.update(sql, quantity, productId, quantity) == 1;
+    }
+
+    public int currentStock(int productId) {
+        Integer stock = jdbcTemplate.queryForObject("SELECT stock FROM products WHERE id=?", Integer.class, productId);
+        return stock == null ? 0 : stock;
     }
 
     public Product findById(Integer id) {
