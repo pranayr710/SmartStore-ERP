@@ -2,3 +2,5 @@ target/
 *.class
 .idea/
 .vscode/
+bench/instance-*.log
+bench/run.err
