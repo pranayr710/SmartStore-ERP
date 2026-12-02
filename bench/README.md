@@ -10,20 +10,20 @@ with two instances sharing one database, for each reservation strategy
 
 | Strategy | Instances | Runs | Accepted (of 1,000, stock 100) | Oversold | Consistent | Throughput req/s (median) | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|---|---|---|---|---|---|
-| atomic | 1 | 5 | 100 | 0 | yes | 907 | 101 | 209 | 281 |
-| atomic | 2 | 5 | 100 | 0 | yes | 993 | 88 | 195 | 248 |
-| pessimistic | 1 | 5 | 100 | 0 | yes | 1108 | 80 | 177 | 239 |
-| pessimistic | 2 | 5 | 100 | 0 | yes | 1037 | 87 | 185 | 239 |
-| optimistic | 1 | 5 | 100 | 0 | yes | 1093 | 73 | 215 | 300 |
-| optimistic | 2 | 5 | 100 | 0 | yes | 966 | 75 | 261 | 378 |
-| synchronized | 1 | 5 | 100 | 0 | yes | 963 | 96 | 198 | 240 |
-| synchronized | 2 | 5 | 136–149 | 36–49 | no | 966 | 83 | 233 | 272 |
+| atomic | 1 | 5 | 100 | 0 | yes | 1049 | 89 | 191 | 227 |
+| atomic | 2 | 5 | 100 | 0 | yes | 1023 | 83 | 195 | 245 |
+| pessimistic | 1 | 5 | 100 | 0 | yes | 1094 | 83 | 178 | 241 |
+| pessimistic | 2 | 5 | 100 | 0 | yes | 946 | 100 | 205 | 261 |
+| optimistic | 1 | 5 | 100 | 0 | yes | 1320 | 62 | 171 | 226 |
+| optimistic | 2 | 5 | 100 | 0 | yes | 813 | 88 | 297 | 430 |
+| synchronized | 1 | 5 | 100 | 0 | yes | 903 | 101 | 235 | 276 |
+| synchronized | 2 | 5 | 134–143 | 34–43 | no | 778 | 79 | 329 | 404 |
 
 5 measured runs per row after 2 unrecorded warm-up runs. Raw data: `results.jsonl`.
 
 **What this shows.** Atomic SQL, pessimistic row locking and optimistic
 versioning never oversold, with one instance or two. A JVM `synchronized` lock
-is correct with one instance and oversold by 36–49 units with two, because each
+is correct with one instance and oversold by 34–43 units with two, because each
 JVM has its own lock and the database knows about neither.
 
 **What it does not show.** A throughput ranking. Everything (load generator, two
