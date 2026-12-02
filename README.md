@@ -1,225 +1,116 @@
-# 🛍️ SmartStore ERP
+# SmartStore ERP
 
-SmartStore ERP is a full-featured enterprise backend system designed for inventory, production, and store management. It includes authentication, product tracking, production workflows, ordering modules, alerts, and data export support — all built using Spring Boot following a clean layered architecture.
+A Spring Boot backend for a small store: products, orders, suppliers, production
+orders, reports and exports, with dashboards for admin, staff and customers.
 
-This system is scalable and suitable for retail stores, distributors, warehouses, and small manufacturing businesses.
+The interesting part is not the CRUD. It is making sure the store **cannot sell
+stock it does not have**, even when many customers order at once and the
+application runs on more than one server.
 
+## The hard part
 
+Placing an order means "check there is enough stock, then take it". Done as two
+steps, two customers can both see the last unit and both buy it. The original
+`placeOrder` did exactly that: read stock, check, insert the order, write
+`stock - quantity`, with no transaction.
 
-## 📖 Overview
+A test that sends 100 simultaneous single-unit orders for a product with 10 in
+stock **accepted 85, 67 and 100 orders** in three runs against MariaDB
+(commit `08227d4`). After the fix, **20 of 20 runs accept exactly 10**.
 
-SmartStore ERP provides a structured backend using Java Spring Boot that handles complete store and warehouse operations including stock monitoring, user management, and production tracking.  
+The obvious fixes are not all equal:
 
-It uses a REST API architecture with role-based login, and JPA for database persistence.
+| Approach | One server | Two servers | Why |
+|---|---|---|---|
+| `synchronized` in Java | correct | **oversells** | The lock lives in one JVM's memory; the other server never sees it |
+| Optimistic (version column, retry) | correct | correct | Needs READ COMMITTED: under MySQL's default REPEATABLE READ the retry re-reads a stale snapshot and never succeeds (verified: 100 attempts exhausted) |
+| Pessimistic (`SELECT … FOR UPDATE`) | correct | correct | Buyers of one product queue on the row lock until commit |
+| **Atomic SQL** (default) | correct | correct | `UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?` checks and takes in one statement |
 
+All four are implemented behind one interface (`inventory/`) and selectable with
+`inventory.strategy`, so they can be compared on the same code path.
 
-## 🚀 Features
+## Results
 
-✔ Role-Based Login (Admin / Staff / Customer)  
-✔ Passwords Hashed with BCrypt  
-✔ Role-Based Access (Admin / User)  
-✔ Product Inventory Management  
-✔ Order Creation and Status Tracking  
-✔ Production Batch Logging  
-✔ Low-Stock & System Alerts  
-✔ Export & Reporting Module  
-✔ Full CRUD Functionality  
-✔ Clean Layered Architecture  
-✔ Database Auto-Schema using Hibernate  
+<!-- RESULTS -->
 
+**Correctness is the result; speed is not ranked.** Load generator, two JVMs and
+the database shared one 4-core machine, and differences between the correct
+strategies are within run-to-run noise. Details and raw data: [`bench/`](bench/).
 
+## What else changed
 
-## 🛠 Technology Stack
+- **Idempotent orders.** An optional `Idempotency-Key` header makes retries safe:
+  the same key and body return the first response and place no second order;
+  the same key with a different body gets 422; concurrent duplicates place one
+  order. The key is stored in the same transaction as the order.
+- **Authorization.** Previously no endpoint checked the caller: anyone could set
+  stock, create staff accounts, or order as any customer (the customer id came
+  from the request body). Now: server-side sessions with Spring Security, per-role
+  rules on every endpoint (deny by default), the buyer taken from the session,
+  CSRF tokens, no wildcard CORS, and an HttpOnly SameSite session cookie.
+- **Transactions.** The stock reservation and the order row commit or roll back
+  together; a failed insert gives the units back.
+- **Data fix.** Sales no longer reset `last_stock_in`, which had made every sale
+  look like a restock in the inventory-aging report.
 
-| Category | Technology |
-|---------|------------|
-| Language | Java (17+) |
-| Framework | Spring Boot |
-| Authentication | Role-based login (admin, staff, customer) |
-| ORM | Hibernate + Spring Data JPA |
-| Database | MySQL |
-| Build Tool | Maven |
-| API Style | REST |
-| Optional Tools | Node.js (future UI) |
+## Access rules
 
-
-## 🧱 System Architecture
-
-```
-                ┌───────────────────────────────┐
-                │         Frontend UI           │
-                │ (Web App / Mobile / Postman) │
-                └───────────────▲───────────────┘
-                                │
-                          (REST API Calls)
-                                │
-        ┌───────────────────────┴────────────────────────┐
-        │                Controllers Layer                │
-        │ Handles HTTP requests and maps them to service │
-        └───────────────────────▲────────────────────────┘
-                                │
-                                │ (Business Logic Calls)
-                                │
-        ┌───────────────────────┴────────────────────────┐
-        │                 Service Layer                  │
-        │ Contains business rules and validation         │
-        └───────────────────────▲────────────────────────┘
-                                │
-                                │ (Repository Access)
-                                │
-        ┌───────────────────────┴────────────────────────┐
-        │              Repository Layer                  │
-        │ Database queries via Spring Data JPA           │
-        └───────────────────────▲────────────────────────┘
-                                │
-                                │ (SQL Persistence)
-                                │
-                ┌───────────────┴────────────────┐
-                │         MySQL Database          │
-                └──────────────────────────────────┘
-```
-
-
-
-## 📁 Folder Structure
-
-```
-SmartStore-ERP/
-│
-├── pom.xml                                 # Maven project configuration
-├── package.json                            # Placeholder for optional UI tooling
-│
-├── src/
-│   ├── main/
-│   │   ├── java/com/smartstore/
-│   │   │   ├── controller/                # REST API controllers
-│   │   │   ├── model/                     # Entities and database models
-│   │   │   ├── repository/                # JPA repositories
-│   │   │   ├── service/                   # Business logic services
-│   │   │   └── config/                    # configuration
-│   │   │
-│   │   └── resources/
-│   │       ├── application.properties      # DB + environment config
-│   │       └── static/templates            # Future UI (optional)
-│   │
-│   └── test/java/                         # Unit + integration tests
-│
-└── target/                                # Build output and executable JAR
-```
-
-
-
-## ⚙️ Installation
-
-### 1️⃣ Clone the Repository
-
-```bash
-git clone <your-repo-url>
-cd SmartStore-ERP
-```
-
-### 2️⃣ Install Dependencies
-
-```bash
-mvn clean install
-```
-
-
-
-## 🔧 Configuration
-
-The database connection is read from environment variables, so no password is stored in the
-repository. Set them before starting the app:
-
-```bash
-# Windows (PowerShell)
-$env:DB_PASSWORD = "your-mysql-password"
-# macOS / Linux
-export DB_PASSWORD="your-mysql-password"
-```
-
-| Variable | Default |
+| Role | Can |
 |---|---|
-| `DB_URL` | `jdbc:mysql://localhost:3306/store_db` |
-| `DB_USERNAME` | `root` |
-| `DB_PASSWORD` | none (required) |
+| Anonymous | pages, sign up as customer, log in |
+| Customer | browse products, place orders (as themselves), read their own orders |
+| Staff | browse, restock, see all orders, production orders, alerts, read suppliers |
+| Admin | everything above, product and supplier management, reports, exports, create staff |
 
-The defaults live in `store3/src/main/resources/application.properties`.
+## Tests
 
+22 test methods (25 test cases), all against a real MySQL-compatible database
+because locking and isolation are what they exercise:
 
+| Test | Checks |
+|---|---|
+| `OversellTest` | 100 buyers, 10 units, every strategy: exactly 10 orders, stock 0 |
+| `OrderRollbackTest` | a failing order insert leaves stock unchanged |
+| `IdempotencyTest` | retry, conflicting reuse (422), replayed errors, 20 concurrent duplicates |
+| `AuthorizationTest` | role rules, own-orders only, buyer from session, CSRF, login/logout |
+| `AuthServiceTest` | BCrypt hashing and legacy password migration |
 
-## ▶ Running the Application
+CI runs them against MySQL 8.0 (`.github/workflows/ci.yml`).
 
-### Using Maven:
-
-```bash
-mvn spring-boot:run
-```
-
-### OR Build & Run JAR:
-
-```bash
-mvn package
-java -jar target/SmartStore-ERP.jar
-```
-
-App runs at:
-
-👉 `http://localhost:8080/`
-
-
-
-## 🔗 API Endpoints
-
-| Category | Method | Endpoint |
-|---------|--------|----------|
-| Auth | POST | `/api/auth/login` |
-| Users | GET | `/api/users` |
-| Products | GET/POST/PUT/DELETE | `/api/products` |
-| Orders | GET/POST | `/api/orders` |
-| Alerts | GET | `/api/alerts` |
-| Production | POST | `/api/production` |
-| Export | GET | `/api/export` |
-
-
-
-## 🗃 Database Schema (Conceptual)
-
-Tables include:
-
-- `users`
-- `products`
-- `orders`
-- `suppliers`
-- `alerts`
-- `production_batches`
-- `exports_logs`
-
-Hibernate manages schema automatically.
-
-
-
-## 🧪 Testing
-
-Run all tests:
+## Run it
 
 ```bash
-mvn test
+# MySQL or MariaDB with a database and user
+mysql -uroot -e "CREATE DATABASE store_db; CREATE USER 'store'@'%' IDENTIFIED BY 'store'; GRANT ALL ON store_db.* TO 'store'@'%';"
+cd store3
+DB_USERNAME=store DB_PASSWORD=store mvn spring-boot:run
+# http://localhost:8080  (demo logins: admin/admin123, staff1/staff123; customers sign up)
 ```
 
+Tests need a database too (defaults: `store_test` on localhost, user `store`/`store`;
+override with `IT_DB_URL`, `IT_DB_USERNAME`, `IT_DB_PASSWORD`):
 
+```bash
+mvn -f store3/pom.xml verify
+```
 
-## 🚀 Future Enhancements
+Upgrading an existing database: `ALTER TABLE products ADD COLUMN version INT NOT NULL DEFAULT 0;`
+(the other new table is created automatically).
 
-- Web Dashboard UI (React/Angular)
-- Mobile Application Integration
-- AI-based Inventory Forecasting
-- Barcode Scanner Support
-- Cloud Deployment (AWS/Docker/Kubernetes)
+## Stack
 
+Java 21 · Spring Boot 3.3 · Spring Security · JdbcTemplate (plus Spring Data JPA
+for the entity model) · MySQL 8 / MariaDB 10.11 · JUnit 5 · static HTML dashboards
+(Tailwind, Chart.js).
 
-## 📜 License
+## Limitations
 
-This project is licensed under the **MIT License**.
-
-
+- Benchmarks ran on one machine; they demonstrate correctness, not production capacity.
+- Sessions are in each server's memory, so with two servers a user must log in to
+  each (a sticky load balancer or a shared session store would remove this).
+- Idempotency keys are never expired; a real deployment would delete old ones.
+- One product per order; multi-item orders would need to reserve rows in a fixed
+  order to avoid deadlocks.
+- The dashboards load Tailwind from its CDN play script, which is meant for
+  development, not production.
