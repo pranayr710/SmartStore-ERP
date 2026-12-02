@@ -1,6 +1,9 @@
 package com.smartstore.concurrency;
 
+import com.smartstore.security.SessionUser;
 import com.smartstore.service.IdempotencyConflictException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import com.smartstore.service.OrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +27,8 @@ import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -114,10 +119,12 @@ class IdempotencyTest {
     void httpReuseWithDifferentBodyIs422() throws Exception {
         String key = UUID.randomUUID().toString();
         String body = "{\"customerId\":1,\"productId\":" + productId + ",\"quantity\":%d}";
-        mvc.perform(post("/api/orders").header("Idempotency-Key", key)
+        var customer = authentication(new UsernamePasswordAuthenticationToken(
+                new SessionUser(1, "c1", "CUSTOMER"), null, List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER"))));
+        mvc.perform(post("/api/orders").with(customer).with(csrf()).header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON).content(body.formatted(1)))
                 .andExpect(status().isOk());
-        mvc.perform(post("/api/orders").header("Idempotency-Key", key)
+        mvc.perform(post("/api/orders").with(customer).with(csrf()).header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON).content(body.formatted(2)))
                 .andExpect(status().isUnprocessableEntity());
         assertEquals(1, orderRows());

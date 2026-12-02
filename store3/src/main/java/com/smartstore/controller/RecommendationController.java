@@ -7,7 +7,6 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/recommend")
-@CrossOrigin(origins = "*")
 public class RecommendationController {
 
     @Autowired

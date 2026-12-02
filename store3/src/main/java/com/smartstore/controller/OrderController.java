@@ -1,7 +1,9 @@
 package com.smartstore.controller;
 
 import com.smartstore.model.Order;
+import com.smartstore.security.SessionUser;
 import com.smartstore.service.IdempotencyConflictException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.smartstore.service.OrderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -14,7 +16,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/orders")
-@CrossOrigin(origins = "*")
 public class OrderController {
 
     @Autowired
@@ -27,11 +28,15 @@ public class OrderController {
      */
     @PostMapping
     public Map<String, Object> create(@RequestBody Order body,
-                                      @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+                                      @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+                                      @AuthenticationPrincipal SessionUser user) {
         if (idempotencyKey != null && (idempotencyKey.isBlank() || idempotencyKey.length() > 100)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key must be 1-100 characters");
         }
-        return orderService.placeOrderIdempotent(idempotencyKey, body.getCustomerId(), body.getProductId(), body.getQuantity());
+        // The buyer is whoever is signed in; a customerId in the body is ignored.
+        // Keys are scoped per user, so two customers cannot collide on the same key.
+        String scopedKey = idempotencyKey == null ? null : user.id() + ":" + idempotencyKey;
+        return orderService.placeOrderIdempotent(scopedKey, user.id(), body.getProductId(), body.getQuantity());
     }
 
     @ExceptionHandler(IdempotencyConflictException.class)
@@ -45,7 +50,10 @@ public class OrderController {
     }
 
     @GetMapping("/customer/{customerId}")
-    public List<Order> byCustomer(@PathVariable Integer customerId) {
+    public List<Order> byCustomer(@PathVariable Integer customerId, @AuthenticationPrincipal SessionUser user) {
+        if (user.isCustomer() && user.id() != customerId) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Customers can only see their own orders");
+        }
         return orderService.getOrdersForCustomer(customerId);
     }
 

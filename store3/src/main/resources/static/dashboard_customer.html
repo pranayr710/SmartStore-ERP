@@ -17,6 +17,7 @@
     }
   </style>
 
+  <script src="/js/api.js"></script>
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-50">
   <div class="min-h-screen bg-grid relative overflow-hidden">
@@ -173,8 +174,7 @@
     }
 
     function logout() {
-      sessionStorage.clear();
-      window.location.href = 'index.html';
+      smartstoreLogout();
     }
 
     async function loadProducts() {
