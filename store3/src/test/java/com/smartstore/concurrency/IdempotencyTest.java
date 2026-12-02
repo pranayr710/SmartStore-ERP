@@ -1,0 +1,125 @@
+package com.smartstore.concurrency;
+
+import com.smartstore.service.IdempotencyConflictException;
+import com.smartstore.service.OrderService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("it")
+class IdempotencyTest {
+
+    @Autowired OrderService orders;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
+
+    private int productId;
+
+    @BeforeEach
+    void seed() {
+        jdbc.update("INSERT INTO products (name, category, brand, price, stock) VALUES (?, 'Test', 'Test', 100, 10)",
+                "idem-" + System.nanoTime());
+        productId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Integer.class);
+    }
+
+    private int stock() {
+        return jdbc.queryForObject("SELECT stock FROM products WHERE id = ?", Integer.class, productId);
+    }
+
+    private int orderRows() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE product_id = ?", Integer.class, productId);
+    }
+
+    @Test
+    void retryWithSameKeyPlacesOneOrder() {
+        String key = UUID.randomUUID().toString();
+        Map<String, Object> first = orders.placeOrderIdempotent(key, 1, productId, 2);
+        Map<String, Object> second = orders.placeOrderIdempotent(key, 1, productId, 2);
+
+        assertEquals("OK", first.get("status"));
+        assertEquals(first, second);
+        assertEquals(1, orderRows());
+        assertEquals(8, stock());
+    }
+
+    @Test
+    void sameKeyDifferentRequestIsRejected() {
+        String key = UUID.randomUUID().toString();
+        orders.placeOrderIdempotent(key, 1, productId, 2);
+
+        assertThrows(IdempotencyConflictException.class, () -> orders.placeOrderIdempotent(key, 1, productId, 3));
+        assertEquals(1, orderRows());
+        assertEquals(8, stock());
+    }
+
+    @Test
+    void failedOutcomeIsReplayedNotRetried() {
+        String key = UUID.randomUUID().toString();
+        Map<String, Object> first = orders.placeOrderIdempotent(key, 1, productId, 50);   // more than in stock
+        jdbc.update("UPDATE products SET stock = 100 WHERE id = ?", productId);          // restocked meanwhile
+        Map<String, Object> second = orders.placeOrderIdempotent(key, 1, productId, 50);
+
+        assertEquals("ERROR", first.get("status"));
+        assertEquals(first, second);  // a retry with the same key reports the original outcome
+        assertEquals(0, orderRows());
+    }
+
+    @Test
+    void concurrentDuplicatesPlaceOneOrder() throws Exception {
+        String key = UUID.randomUUID().toString();
+        int clients = 20;
+        ExecutorService pool = Executors.newFixedThreadPool(clients);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Map<String, Object>>> results = new ArrayList<>();
+        for (int i = 0; i < clients; i++) {
+            results.add(pool.submit(() -> {
+                start.await();
+                return orders.placeOrderIdempotent(key, 1, productId, 1);
+            }));
+        }
+        start.countDown();
+        var distinct = new HashSet<Map<String, Object>>();
+        for (Future<Map<String, Object>> f : results) distinct.add(f.get());
+        pool.shutdown();
+
+        assertEquals(java.util.Set.of(Map.of("status", "OK")), distinct);
+        assertEquals(1, orderRows());
+        assertEquals(9, stock());
+    }
+
+    @Test
+    void httpReuseWithDifferentBodyIs422() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String body = "{\"customerId\":1,\"productId\":" + productId + ",\"quantity\":%d}";
+        mvc.perform(post("/api/orders").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted(1)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/orders").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted(2)))
+                .andExpect(status().isUnprocessableEntity());
+        assertEquals(1, orderRows());
+    }
+}

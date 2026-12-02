@@ -99,3 +99,12 @@ CREATE TABLE IF NOT EXISTS sales_analytics (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (product_id) REFERENCES products(id)
 );
+
+-- One row per Idempotency-Key sent with POST /api/orders. Written in the same
+-- transaction as the order, so a key is recorded if and only if its order is.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  idem_key VARCHAR(100) PRIMARY KEY,
+  request_hash CHAR(64) NOT NULL,
+  response JSON,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
