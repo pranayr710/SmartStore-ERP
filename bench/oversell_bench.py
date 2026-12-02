@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Fire N concurrent single-unit orders at one or more SmartStore instances.
 
-Seeds a fresh product with --stock units directly in the database, sends
---orders POST /api/orders requests from --workers threads, spread round-robin
-over the given instance URLs, then reads the final stock and order rows back
+Seeds a fresh product with --stock units directly in the database, signs in
+as a customer on each instance, sends --orders POST /api/orders requests from
+--workers threads, spread round-robin over the given instance URLs, then reads the final stock and order rows back
 from the database. Prints one JSON line with correctness and latency figures.
 
 Standard library only, apart from the MySQL CLI (`mysql` or `mariadb`) used
 to seed and verify, so the numbers do not depend on the application's view.
 """
 import argparse
+import http.cookies
 import json
 import shutil
 import subprocess
@@ -24,6 +25,35 @@ def sql(args, query):
     cmd = [client, "-h", args.db_host, "-P", str(args.db_port), "-u", args.db_user,
            f"-p{args.db_password}", "-N", "-B", args.db_name, "-e", query]
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def sign_in(base_url, username, password):
+    """Returns the Cookie and X-XSRF-TOKEN headers of a signed-in customer session on one instance.
+
+    Sessions live in each instance's memory, so every instance needs its own login.
+    """
+    cookies = {}
+
+    def call(method, path, body=None):
+        headers = {"Content-Type": "application/json"}
+        if cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        if "XSRF-TOKEN" in cookies:
+            headers["X-XSRF-TOKEN"] = cookies["XSRF-TOKEN"]
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            for header in r.headers.get_all("Set-Cookie") or []:
+                for name, morsel in http.cookies.SimpleCookie(header).items():
+                    cookies[name] = morsel.value
+            return json.loads(r.read() or b"{}") if r.headers.get_content_type() == "application/json" else None
+
+    call("GET", "/index.html")                       # issues the XSRF-TOKEN cookie
+    call("POST", "/api/auth/signup", {"username": username, "password": password})   # USERNAME_EXISTS is fine
+    result = call("POST", "/api/auth/login", {"username": username, "password": password})
+    if not result or result.get("status") != "OK":
+        raise SystemExit(f"could not sign in to {base_url}: {result}")
+    return {"Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()), "X-XSRF-TOKEN": cookies["XSRF-TOKEN"]}
 
 
 def percentile(values, p):
@@ -52,13 +82,15 @@ def main():
     sql(args, f"INSERT INTO products (name, category, brand, price, stock) VALUES ('{name}', 'Bench', 'Bench', 100, {args.stock})")
     product_id = int(sql(args, f"SELECT id FROM products WHERE name = '{name}'"))
 
+    sessions = {url: sign_in(url, "bench-customer", "bench-password") for url in args.urls}
     latencies, statuses, lock = [], {"OK": 0, "ERROR": 0, "HTTP_ERROR": 0}, threading.Lock()
     start = threading.Event()
 
     def one(i):
-        url = args.urls[i % len(args.urls)] + "/api/orders"
-        body = json.dumps({"customerId": 10_000 + i, "productId": product_id, "quantity": 1}).encode()
-        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        base = args.urls[i % len(args.urls)]
+        body = json.dumps({"productId": product_id, "quantity": 1}).encode()
+        headers = {"Content-Type": "application/json", **sessions[base]}
+        req = urllib.request.Request(base + "/api/orders", data=body, headers=headers, method="POST")
         start.wait()
         t0 = time.perf_counter()
         try:

@@ -21,7 +21,7 @@ start_instance() {  # port strategy; runs in this shell so the JVM is our child
   PIDS+=($!)
   for _ in $(seq 1 60); do
     kill -0 "${PIDS[-1]}" 2>/dev/null || { echo "instance on $1 exited; see bench/instance-$1.log" >&2; exit 1; }
-    curl -sf "http://127.0.0.1:$1/api/orders/today-sales" >/dev/null && return 0
+    curl -sf "http://127.0.0.1:$1/index.html" >/dev/null && return 0
     sleep 1
   done
   echo "instance on $1 did not start" >&2; exit 1
