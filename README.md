@@ -38,14 +38,14 @@ after 2 warm-up runs; MariaDB 10.11, Java 21, one 4-core machine):
 
 | Strategy | Instances | Runs | Accepted (of 1,000, stock 100) | Oversold | Consistent | Throughput req/s (median) | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|---|---|---|---|---|---|
-| atomic | 1 | 5 | 100 | 0 | yes | 1049 | 89 | 191 | 227 |
-| atomic | 2 | 5 | 100 | 0 | yes | 1023 | 83 | 195 | 245 |
-| pessimistic | 1 | 5 | 100 | 0 | yes | 1094 | 83 | 178 | 241 |
-| pessimistic | 2 | 5 | 100 | 0 | yes | 946 | 100 | 205 | 261 |
-| optimistic | 1 | 5 | 100 | 0 | yes | 1320 | 62 | 171 | 226 |
-| optimistic | 2 | 5 | 100 | 0 | yes | 813 | 88 | 297 | 430 |
-| synchronized | 1 | 5 | 100 | 0 | yes | 903 | 101 | 235 | 276 |
-| synchronized | 2 | 5 | 134–143 | 34–43 | no | 778 | 79 | 329 | 404 |
+| atomic | 1 | 5 | 100 | 0 | yes | 769 | 113 | 264 | 347 |
+| atomic | 2 | 5 | 100 | 0 | yes | 933 | 95 | 222 | 292 |
+| pessimistic | 1 | 5 | 100 | 0 | yes | 1080 | 79 | 203 | 262 |
+| pessimistic | 2 | 5 | 100 | 0 | yes | 944 | 93 | 225 | 288 |
+| optimistic | 1 | 5 | 100 | 0 | yes | 1188 | 67 | 239 | 309 |
+| optimistic | 2 | 5 | 100 | 0 | yes | 878 | 78 | 338 | 461 |
+| synchronized | 1 | 5 | 100 | 0 | yes | 838 | 108 | 252 | 316 |
+| synchronized | 2 | 5 | 124–138 | 24–38 | no | 795 | 112 | 285 | 326 |
 
 **Correctness is the result; speed is not ranked.** Load generator, two JVMs and
 the database shared one 4-core machine, and differences between the correct
@@ -106,7 +106,7 @@ above it); there is no real payment integration.
 
 ## Tests
 
-30 test methods (33 test cases), all against a real MySQL-compatible database
+31 test methods (34 test cases), all against a real MySQL-compatible database
 because locking and isolation are what they exercise:
 
 | Test | Checks |
@@ -115,6 +115,7 @@ because locking and isolation are what they exercise:
 | `OrderRollbackTest` | a failing order insert leaves stock unchanged |
 | `IdempotencyTest` | retry, conflicting reuse (422), replayed errors, 20 concurrent duplicates |
 | `AuthorizationTest` | role rules, own-orders only, buyer from session, CSRF, login/logout |
+| `OrderPoolExhaustionTest` | 20 concurrent orders over HTTP with a 3-connection pool do not deadlock (regression for an open-session-in-view bug the benchmark found) |
 | `PaymentFlowTest` | approve, decline, provider failure, crash recovery, refund after expiry, in-flight duplicate, reports |
 | `AuthServiceTest` | BCrypt hashing and legacy password migration |
 
