@@ -51,6 +51,31 @@ after 2 warm-up runs; MariaDB 10.11, Java 21, one 4-core machine):
 the database shared one 4-core machine, and differences between the correct
 strategies are within run-to-run noise. Details and raw data: [`bench/`](bench/).
 
+## Payment without holding locks
+
+Payments came from a separate repo, [E-Commerce-System](https://github.com/pranayr710/E-Commerce-System)
+(strategy interface, factory, card / PayPal / bank-transfer processors). Merged
+naively, the charge would run inside the order transaction and keep the product
+row locked while waiting on a payment provider. Instead an order is three steps:
+
+```
+1. transaction     claim idempotency key · reserve stock · insert order PENDING
+2. no transaction  charge the payment method
+3. transaction     COMPLETED  — or —  CANCELLED and stock returned
+```
+
+| What goes wrong | What happens |
+|---|---|
+| Payment declined, or the provider throws | Order cancelled, stock returned |
+| The app dies between steps 1 and 3 | A sweep cancels orders PENDING for over 10 min (`orders.pending-timeout`) and returns their stock |
+| Payment succeeds after the sweep already cancelled the order | The charge is refunded; stock is not returned twice |
+| A retry arrives while the first attempt is still paying | `409 IN_PROGRESS`; once it finishes, retries get the stored result |
+
+Every cancellation is a conditional update on `status = 'PENDING'`, so stock is
+returned at most once however these interleave. Reports count only `COMPLETED`
+orders. The providers are simulated (approve up to a configurable limit, decline
+above it); there is no real payment integration.
+
 ## What else changed
 
 - **Idempotent orders.** An optional `Idempotency-Key` header makes retries safe:
@@ -64,6 +89,9 @@ strategies are within run-to-run noise. Details and raw data: [`bench/`](bench/)
   CSRF tokens, no wildcard CORS, and an HttpOnly SameSite session cookie.
 - **Transactions.** The stock reservation and the order row commit or roll back
   together; a failed insert gives the units back.
+- **Dashboard figures were fake.** The admin summary's weekly sales chart was a
+  hardcoded list of numbers, and "best seller" was the first product in the table.
+  Both are now computed from completed orders.
 - **Data fix.** Sales no longer reset `last_stock_in`, which had made every sale
   look like a restock in the inventory-aging report.
 
@@ -78,7 +106,7 @@ strategies are within run-to-run noise. Details and raw data: [`bench/`](bench/)
 
 ## Tests
 
-22 test methods (25 test cases), all against a real MySQL-compatible database
+30 test methods (33 test cases), all against a real MySQL-compatible database
 because locking and isolation are what they exercise:
 
 | Test | Checks |
@@ -87,6 +115,7 @@ because locking and isolation are what they exercise:
 | `OrderRollbackTest` | a failing order insert leaves stock unchanged |
 | `IdempotencyTest` | retry, conflicting reuse (422), replayed errors, 20 concurrent duplicates |
 | `AuthorizationTest` | role rules, own-orders only, buyer from session, CSRF, login/logout |
+| `PaymentFlowTest` | approve, decline, provider failure, crash recovery, refund after expiry, in-flight duplicate, reports |
 | `AuthServiceTest` | BCrypt hashing and legacy password migration |
 
 CI runs them against MySQL 8.0 (`.github/workflows/ci.yml`).
@@ -108,8 +137,15 @@ override with `IT_DB_URL`, `IT_DB_USERNAME`, `IT_DB_PASSWORD`):
 mvn -f store3/pom.xml verify
 ```
 
-Upgrading an existing database: `ALTER TABLE products ADD COLUMN version INT NOT NULL DEFAULT 0;`
-(the other new table is created automatically).
+Upgrading an existing database (new tables are created automatically):
+
+```sql
+ALTER TABLE products ADD COLUMN version INT NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN payment_method VARCHAR(20), ADD COLUMN payment_reference VARCHAR(64),
+  ADD INDEX idx_orders_status_date (status, date);
+-- only if idempotency_keys was created by an earlier version of this branch:
+ALTER TABLE idempotency_keys ADD COLUMN order_id INT;
+```
 
 ## Stack
 
@@ -123,6 +159,8 @@ for the entity model) · MySQL 8 / MariaDB 10.11 · JUnit 5 · static HTML dashb
 - Sessions are in each server's memory, so with two servers a user must log in to
   each (a sticky load balancer or a shared session store would remove this).
 - Idempotency keys are never expired; a real deployment would delete old ones.
+- Payment providers are simulated; a real one would also need webhooks for
+  asynchronous outcomes and reconciliation of charges the app never heard back about.
 - One product per order; multi-item orders would need to reserve rows in a fixed
   order to avoid deadlocks.
 - The dashboards load Tailwind from its CDN play script, which is meant for
